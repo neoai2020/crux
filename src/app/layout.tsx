@@ -6,6 +6,13 @@ import { AuthProvider } from "@/context/AuthContext";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    noarchive: true,
+    nosnippet: true,
+    noimageindex: true,
+  },
   title: "Crux - AI Super Engineer",
   description: "Turn your text or prompt into fully functional websites, blogs, ecom stores, and more from a single chat.",
   icons: {
