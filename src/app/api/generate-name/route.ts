@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isOpenRouterConfigured, openRouterChat, setLastAiProvider } from "@/lib/openrouter";
 
 const SYSTEM_PROMPT = `You are a creative branding expert. Given a business description, generate 1 catchy, memorable, and professional business name. The name should be:
 - Short (1-3 words max)
@@ -20,38 +21,52 @@ export async function POST(req: NextRequest) {
 
     const apiKey = process.env.RAPIDAPI_KEY;
     const apiHost = process.env.RAPIDAPI_HOST;
+    const chatMessages = [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: `Business description: ${description}` },
+    ];
+    let text = "";
 
-    if (!apiKey || !apiHost) {
-      return NextResponse.json({ name: generateFallbackName(description) });
+    if (isOpenRouterConfigured()) {
+      try {
+        text = await openRouterChat(chatMessages, { temperature: 0.9 });
+        setLastAiProvider("openrouter");
+      } catch (err) {
+        console.warn("[ai] OpenRouter failed, using RapidAPI:", err instanceof Error ? err.message : String(err));
+      }
     }
 
-    const response = await fetch(`https://${apiHost}/`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-rapidapi-key": apiKey,
-        "x-rapidapi-host": apiHost,
-      },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: `Business description: ${description}` },
-        ],
-        temperature: 0.9,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
+    if (!text) {
+      if (!apiKey || !apiHost) {
+        return NextResponse.json({ name: generateFallbackName(description) });
+      }
 
-    if (!response.ok) {
-      return NextResponse.json({ name: generateFallbackName(description) });
+      const response = await fetch(`https://${apiHost}/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-rapidapi-key": apiKey,
+          "x-rapidapi-host": apiHost,
+        },
+        body: JSON.stringify({
+          messages: chatMessages,
+          temperature: 0.9,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!response.ok) {
+        return NextResponse.json({ name: generateFallbackName(description) });
+      }
+
+      const data = await response.json();
+      text =
+        data?.choices?.[0]?.message?.content ||
+        data?.result ||
+        data?.response ||
+        "";
+      setLastAiProvider("rapidapi");
     }
-
-    const data = await response.json();
-    const text =
-      data?.choices?.[0]?.message?.content ||
-      data?.result ||
-      data?.response ||
-      "";
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (jsonMatch) {

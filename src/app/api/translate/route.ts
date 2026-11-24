@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isOpenRouterConfigured, openRouterChat, setLastAiProvider } from "@/lib/openrouter";
 
 export const maxDuration = 60;
 
@@ -30,29 +31,51 @@ Rules:
 JSON to translate:
 ${JSON.stringify(content)}`;
 
-    const response = await fetch(`https://${apiHost}/conversationgpt4`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-rapidapi-key": apiKey,
-        "x-rapidapi-host": apiHost,
-      },
-      body: JSON.stringify({
-        messages: [{ role: "user", content: prompt }],
-        system_prompt: "You are a professional translator. Return ONLY valid JSON, no markdown, no extra text.",
-        temperature: 0.1,
-        max_tokens: 4000,
-        web_access: false,
-      }),
-    });
+    const systemPrompt = "You are a professional translator. Return ONLY valid JSON, no markdown, no extra text.";
+    let text = "";
 
-    if (!response.ok) {
-      console.error("Translate API HTTP error:", response.status);
-      return NextResponse.json({ translatedContent: content });
+    if (isOpenRouterConfigured()) {
+      try {
+        text = await openRouterChat(
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          { temperature: 0.1, maxTokens: 4000 }
+        );
+        setLastAiProvider("openrouter");
+      } catch (err) {
+        console.warn("[ai] OpenRouter failed, using RapidAPI:", err instanceof Error ? err.message : String(err));
+      }
     }
 
-    const result = await response.json();
-    const text = result?.result || result?.response || result?.choices?.[0]?.message?.content || "";
+    if (!text) {
+      const response = await fetch(`https://${apiHost}/conversationgpt4`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-rapidapi-key": apiKey,
+          "x-rapidapi-host": apiHost,
+        },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: prompt }],
+          system_prompt: systemPrompt,
+          temperature: 0.1,
+          max_tokens: 4000,
+          web_access: false,
+        }),
+        signal: AbortSignal.timeout(90000),
+      });
+
+      if (!response.ok) {
+        console.error("Translate API HTTP error:", response.status);
+        return NextResponse.json({ translatedContent: content });
+      }
+
+      const result = await response.json();
+      text = result?.result || result?.response || result?.choices?.[0]?.message?.content || "";
+      setLastAiProvider("rapidapi");
+    }
     const jsonStr = text.replace(/```json/g, "").replace(/```/g, "").trim();
 
     let translatedContent: Record<string, unknown>;

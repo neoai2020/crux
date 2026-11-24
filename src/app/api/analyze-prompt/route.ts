@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isOpenRouterConfigured, openRouterChat, setLastAiProvider } from "@/lib/openrouter";
 
 const CATEGORY_IDS = [
   "functional", "blog", "ecommerce", "sales-funnel", "landing", "dropship",
@@ -46,36 +47,52 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.RAPIDAPI_KEY;
     const apiHost = process.env.RAPIDAPI_HOST;
 
-    if (!apiKey || !apiHost) {
-      return fallbackAnalysis(prompt);
+    const chatMessages = [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: prompt },
+    ];
+    let text = "";
+
+    if (isOpenRouterConfigured()) {
+      try {
+        text = await openRouterChat(chatMessages, { temperature: 0.3 });
+        setLastAiProvider("openrouter");
+      } catch (err) {
+        console.warn("[ai] OpenRouter failed, using RapidAPI:", err instanceof Error ? err.message : String(err));
+      }
     }
 
-    const response = await fetch(`https://${apiHost}/`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-rapidapi-key": apiKey,
-        "x-rapidapi-host": apiHost,
-      },
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: prompt },
-        ],
-        temperature: 0.3,
-      }),
-    });
+    if (!text) {
+      if (!apiKey || !apiHost) {
+        return fallbackAnalysis(prompt);
+      }
 
-    if (!response.ok) {
-      console.error("RapidAPI error:", response.status);
-      return fallbackAnalysis(prompt);
+      const response = await fetch(`https://${apiHost}/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-rapidapi-key": apiKey,
+          "x-rapidapi-host": apiHost,
+        },
+        body: JSON.stringify({
+          messages: chatMessages,
+          temperature: 0.3,
+        }),
+        signal: AbortSignal.timeout(90000),
+      });
+
+      if (!response.ok) {
+        console.error("RapidAPI error:", response.status);
+        return fallbackAnalysis(prompt);
+      }
+
+      const data = await response.json();
+      text = data?.choices?.[0]?.message?.content
+        || data?.result
+        || data?.response
+        || (typeof data === "string" ? data : JSON.stringify(data));
+      setLastAiProvider("rapidapi");
     }
-
-    const data = await response.json();
-    const text = data?.choices?.[0]?.message?.content
-      || data?.result
-      || data?.response
-      || (typeof data === "string" ? data : JSON.stringify(data));
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {

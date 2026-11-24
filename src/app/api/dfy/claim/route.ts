@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase";
+import { isOpenRouterConfigured, openRouterChat, setLastAiProvider } from "@/lib/openrouter";
 
 export const maxDuration = 60;
 
@@ -87,26 +88,48 @@ Return ONLY a JSON array like this:
 [{"title": "Article Title", "content": "2-3 paragraph article content here..."}]
 Make each article 2-3 paragraphs, informative and helpful for ${niche} audience.`;
 
-    const response = await fetch(`https://${apiHost}/conversationgpt4`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-rapidapi-key": apiKey,
-        "x-rapidapi-host": apiHost,
-      },
-      body: JSON.stringify({
-        messages: [{ role: "user", content: prompt }],
-        system_prompt:
-          "You are a professional content writer. Return ONLY valid JSON array, no markdown.",
-        temperature: 0.7,
-        max_tokens: 3000,
-        web_access: false,
-      }),
-    });
+    const systemPrompt =
+      "You are a professional content writer. Return ONLY valid JSON array, no markdown.";
+    let text = "";
 
-    const result = await response.json();
-    const text =
-      result?.result || result?.response || result?.choices?.[0]?.message?.content || "";
+    if (isOpenRouterConfigured()) {
+      try {
+        text = await openRouterChat(
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          { temperature: 0.7, maxTokens: 3000 }
+        );
+        setLastAiProvider("openrouter");
+      } catch (err) {
+        console.warn("[ai] OpenRouter failed, using RapidAPI:", err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    if (!text) {
+      const response = await fetch(`https://${apiHost}/conversationgpt4`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-rapidapi-key": apiKey,
+          "x-rapidapi-host": apiHost,
+        },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: prompt }],
+          system_prompt: systemPrompt,
+          temperature: 0.7,
+          max_tokens: 3000,
+          web_access: false,
+        }),
+        signal: AbortSignal.timeout(90000),
+      });
+
+      const result = await response.json();
+      text =
+        result?.result || result?.response || result?.choices?.[0]?.message?.content || "";
+      setLastAiProvider("rapidapi");
+    }
     const jsonStr = text.replace(/```json/g, "").replace(/```/g, "").trim();
 
     let articles: { title: string; content: string }[] = [];

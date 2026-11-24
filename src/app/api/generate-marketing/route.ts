@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canGenerateMarketing, recordMarketingGeneration, getRemainingMarketingGenerations } from "@/lib/marketing";
+import { isOpenRouterConfigured, openRouterChat, setLastAiProvider } from "@/lib/openrouter";
 
 export const maxDuration = 60;
 
@@ -128,10 +129,27 @@ export async function POST(req: NextRequest) {
       for (let p = 0; p < postsPerPlatform; p++) {
         let result: { title: string; message: string; subreddit?: string } | null = null;
 
-        if (apiKey && apiHost) {
-          try {
-            const angle = ["curiosity hook", "storytelling", "problem-solution", "social proof", "direct CTA", "question opener", "controversial take", "personal journey", "listicle/tips", "urgency/FOMO"][globalIdx % 10];
+        const angle = ["curiosity hook", "storytelling", "problem-solution", "social proof", "direct CTA", "question opener", "controversial take", "personal journey", "listicle/tips", "urgency/FOMO"][globalIdx % 10];
+        const chatMessages = [
+          { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: `Business: ${businessName}\nDescription: ${desc}\nURL: ${siteUrl}\nPlatform: ${platformName}\nAngle: ${angle}\nPost number: ${p + 1} of ${postsPerPlatform} for this platform`,
+          },
+        ];
+        let text = "";
 
+        if (isOpenRouterConfigured()) {
+          try {
+            text = await openRouterChat(chatMessages, { temperature: 0.85, timeoutMs: 20000 });
+            setLastAiProvider("openrouter");
+          } catch (err) {
+            console.warn("[ai] OpenRouter failed, using RapidAPI:", err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        if (!text && apiKey && apiHost) {
+          try {
             const response = await fetch(`https://${apiHost}/`, {
               method: "POST",
               headers: {
@@ -140,13 +158,7 @@ export async function POST(req: NextRequest) {
                 "x-rapidapi-host": apiHost,
               },
               body: JSON.stringify({
-                messages: [
-                  { role: "system", content: SYSTEM_PROMPT },
-                  {
-                    role: "user",
-                    content: `Business: ${businessName}\nDescription: ${desc}\nURL: ${siteUrl}\nPlatform: ${platformName}\nAngle: ${angle}\nPost number: ${p + 1} of ${postsPerPlatform} for this platform`,
-                  },
-                ],
+                messages: chatMessages,
                 temperature: 0.85,
               }),
               signal: AbortSignal.timeout(20000),
@@ -154,25 +166,32 @@ export async function POST(req: NextRequest) {
 
             if (response.ok) {
               const data = await response.json();
-              const text =
+              text =
                 data?.choices?.[0]?.message?.content ||
                 data?.result ||
                 data?.response ||
                 "";
+              if (text) setLastAiProvider("rapidapi");
+            }
+          } catch {
+            // fall through to fallback
+          }
+        }
 
-              const jsonMatch = text.match(/\{[\s\S]*\}/);
-              if (jsonMatch) {
-                const parsed = JSON.parse(jsonMatch[0]);
-                if (parsed.title && parsed.message) {
-                  if (!parsed.message.includes(siteUrl)) {
-                    parsed.message += `\n\n👉 ${siteUrl}`;
-                  }
-                  result = {
-                    title: parsed.title,
-                    message: parsed.message,
-                    subreddit: platformId === "reddit" ? (parsed.subreddit || "r/Entrepreneur") : undefined,
-                  };
+        if (text) {
+          try {
+            const jsonMatch = text.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]);
+              if (parsed.title && parsed.message) {
+                if (!parsed.message.includes(siteUrl)) {
+                  parsed.message += `\n\n👉 ${siteUrl}`;
                 }
+                result = {
+                  title: parsed.title,
+                  message: parsed.message,
+                  subreddit: platformId === "reddit" ? (parsed.subreddit || "r/Entrepreneur") : undefined,
+                };
               }
             }
           } catch {
