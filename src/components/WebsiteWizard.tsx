@@ -23,6 +23,7 @@ import WebsitePreview from "@/components/WebsitePreview";
 import ToneSelector from "@/components/ToneSelector";
 import LogoSelector from "@/components/LogoSelector";
 import ArrayEditor from "@/components/ArrayEditor";
+import { useSmoothProgress } from "@/hooks/useSmoothProgress";
 import ImageEditor from "@/components/ImageEditor";
 
 export interface WebsiteWizardProps {
@@ -825,7 +826,14 @@ export default function WebsiteWizard({
     done: 100,
   };
 
-  const progressValue = analyzing || generating ? 33 : pageProgress[page];
+  const smoothProgress = useSmoothProgress({
+    floor: 33,
+    ceiling: pageProgress.design,
+    running: analyzing || generating,
+    expectedMs: 6_000,
+  });
+
+  const progressValue = analyzing || generating ? smoothProgress : pageProgress[page];
 
   const pageLabels: Record<Page, string> = {
     prompt: "Step 1 of 3",
