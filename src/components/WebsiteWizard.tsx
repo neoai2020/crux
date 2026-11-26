@@ -19,6 +19,7 @@ import {
   getRemainingGenerations,
   SavedWebsite,
 } from "@/lib/websites";
+import { isValidWebUrl, normalizeWebUrl } from "@/lib/normalize-url";
 import WebsitePreview from "@/components/WebsitePreview";
 import ToneSelector from "@/components/ToneSelector";
 import LogoSelector from "@/components/LogoSelector";
@@ -539,7 +540,8 @@ export default function WebsiteWizard({
   }, [user, editId, unlimited]);
 
   function resolveCtaLink(): string {
-    if (form.productLink && form.productLink.trim()) return form.productLink.trim();
+    const productLink = normalizeWebUrl(form.productLink);
+    if (productLink) return productLink;
     if (form.email && form.email.trim()) return `mailto:${form.email.trim()}`;
     return "#section-contact";
   }
@@ -768,7 +770,7 @@ export default function WebsiteWizard({
         businessName: form.businessName,
         email: form.email,
         description: form.description,
-        productLink: form.productLink,
+        productLink: normalizeWebUrl(form.productLink),
         logo: logoValue,
         notes: form.notes,
         category: form.category,
@@ -785,7 +787,7 @@ export default function WebsiteWizard({
         businessName: form.businessName,
         email: form.email,
         description: form.description,
-        productLink: form.productLink,
+        productLink: normalizeWebUrl(form.productLink),
         logo: logoValue,
         notes: form.notes,
         category: form.category,
@@ -1090,14 +1092,27 @@ export default function WebsiteWizard({
                     <span className="text-gray-500 font-normal ml-1">(all CTA buttons will link here)</span>
                   </label>
                   <input
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={form.productLink}
                     onChange={(e) =>
                       setForm({ ...form, productLink: e.target.value })
                     }
+                    onBlur={() => {
+                      const link = normalizeWebUrl(form.productLink);
+                      if (link) setForm({ ...form, productLink: link });
+                    }}
                     className="input-field"
                     placeholder="https://your-link.com or leave blank for email link"
                   />
+                  {(form.productLink || "").trim() && !isValidWebUrl(form.productLink) && (
+                    <p className="text-xs text-red-400 mt-1">
+                      Enter a valid link, e.g. google.com
+                    </p>
+                  )}
                   <p className="text-xs text-gray-500 mt-1">
                     All buttons will link to this URL. If blank, buttons will use your email as a mailto link.
                   </p>
